@@ -81,6 +81,21 @@ end
 window.showMessage("No more highly rated photos.")
 ```
 
+## Why SimpScript?
+
+SimpScript is designed for applications that want to offer scripting without adopting an entire general-purpose programming environment.
+
+The host chooses which application functions, properties, and collections scripts can access, along with any utility functions it wants to offer.
+
+This separation allows hosts to expose existing native data structures, live application state, or general-purpose collections through a common interface, without requiring the interpreter to understand their underlying implementation.
+
+- **Small core:** A deliberately limited set of language features with no mandatory standard library.
+- **Host flexibility:** The application determines which capabilities are available and how they behave.
+- **Predictable semantics:** Variables keep their type once established, expressions have a defined evaluation order, and values are never implicitly converted.
+- **Implementation independence:** A detailed specification designed to be practical to implement in different programming languages and environments.
+
+SimpScript may be a good fit if you want something more capable than a macro language, but don't need the breadth or complexity of a general-purpose scripting language.
+
 ## Specification
 
 The [SimpScript language specification](SimpScript-Specification.md) is the working reference for syntax and behavior, including scope, function calls, operators and null values. The specification is available under the [MIT License](LICENSE.txt).
