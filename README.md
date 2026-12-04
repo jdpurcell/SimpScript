@@ -2,7 +2,7 @@
 
 *Putting simplicity on a pedestal*
 
-SimpScript is a small scripting language for automating tasks inside an application. The application supplies the functions you can call. SimpScript gives you variables, decisions, loops and functions to put those calls together.
+SimpScript is a small scripting language for automating tasks inside an application. The application supplies the functions you can call and the properties you can access. SimpScript gives you variables, decisions, loops and functions to put those calls together.
 
 For example, a script in an image viewer might skip ahead five files:
 
@@ -67,7 +67,7 @@ Suppose the viewer lets you rate photos from one to five stars. This script skip
 var minimumStars = 4
 
 function isHighlyRated()
-    var stars = window.getRating() ?? 0  # An unrated photo has a null rating
+    var stars = window.@rating ?? 0  # Read the viewer’s rating property, using 0 for an unrated photo
     return stars >= global.minimumStars
 end
 

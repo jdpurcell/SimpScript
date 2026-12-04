@@ -1,6 +1,6 @@
 # SimpScript core language specification
 
-**Status — working draft.** SimpScript is a small, host-embedded language. Its rules describe observable script behavior independently of the implementation language. Host function names in examples illustrate application behavior.
+**Status — working draft.** SimpScript is a small, host-embedded language. Its rules describe observable script behavior independently of the implementation language. Host function and property names in examples illustrate application behavior.
 
 ## 1. Lexical structure
 
@@ -9,6 +9,8 @@
 Source files use UTF-8. Ignore one optional UTF-8 byte order mark at the beginning of the file. Invalid UTF-8 is a validation error. LF, CRLF and lone CR each count as one physical newline and may occur in the same file. End of file terminates the final logical line. Outside strings and comments, the only horizontal whitespace characters are ASCII space and tab.
 
 A statement or block header occupies one logical line. A physical newline ends the logical line unless the next nonblank, non-comment line begins with the continuation marker. The marker consists of three periods (`...`) preceded only by optional horizontal whitespace on that line and followed by at least one space or tab. Join the continued text to the preceding logical line with a token boundary. A continuation needs a preceding logical line. Parentheses and trailing operators do not grant implicit continuation.
+
+Each multi-character operator is a single token. Its characters must be adjacent on the same physical line.
 
 Outside a string, `#` begins a comment extending to the end of the **physical** line. Comments may follow code. Blank and comment-only lines are ignored, including between continued lines. Use a separate `#` on each line of a longer comment.
 
@@ -36,6 +38,8 @@ when      while
 ```
 
 `IF`, `ifReady`, `number`, `string` and `boolean` are ordinary identifiers. The boolean literals are `true` and `false`. The literal `null` denotes an untyped null.
+
+A property identifier (`PROPERTY_IDENT`) is a single token consisting of `@` immediately followed by a non-reserved identifier on the same physical line. Ordinary spacing and continuation rules apply on either side of each dot in a qualified name. For example, `window . @zoom` is valid, while `window.@ zoom` and `window.@end` are invalid.
 
 ### Numeric literals
 
@@ -118,11 +122,13 @@ A variable enters scope after its declaration's initializer. An ordinary variabl
 
 Variables are lexically block scoped. Each conditional branch and each loop body has its own scope. Loop-body locals are fresh on every iteration. Declaring a name that is already visible through unqualified lookup is an error. Independent sibling scopes may reuse a name. Variables and functions share the unqualified namespace. A function's visibility throughout its declaring block makes a conflicting declaration invalid in either textual order.
 
-A host may expose a function under an unqualified name such as `zoomFit` or a **host-qualified name** such as `window.setSortMode`. A host-qualified name consists of exactly two case-sensitive identifiers separated by a dot. The first identifier is a namespace root and the second is a member. Both follow the identifier rules in §1. The reserved word `global` retains its meaning as the qualifier for script globals.
+A host may expose a function under an unqualified name such as `zoomFit` or a **host-qualified name** such as `window.setSortMode`. A host may also expose a property under a qualified name such as `window.@zoom`. A host-qualified name consists of a namespace path followed by a dot and a member. The path contains one or more dot-separated identifiers. Its first identifier is the namespace root. Every segment follows the case-sensitive identifier rules in §1. Only a property’s final segment carries the `@` marker. Each namespace path and member name identifies at most one binding. For example, `app.settings.@sortMode = 0` writes a property, `app.settings.resetSortMode()` calls a function, and `var reset = app.settings.resetSortMode` takes a reference to that function. Leading, trailing and consecutive dots are invalid. The reserved word `global` retains its meaning as the qualifier for script globals.
 
-Host bindings are visible throughout the script, including inside functions. An unqualified host function name or a registered namespace root conflicts with any script variable, parameter, loop variable or function of the same name. Such a conflict is a validation error. A host must also keep its namespace roots distinct from its unqualified function names. Only roots registered by the host are reserved in this way. A qualified binding introduces no unqualified member name, so a script can declare `setSortMode` even when the host exposes `window.setSortMode`.
+Host bindings are visible throughout the script, including inside functions. An unqualified host function name or a registered namespace root conflicts with any script variable, parameter, loop variable or function of the same name. Such a conflict is a validation error. A host must also keep its namespace roots distinct from its unqualified function names. Only roots registered by the host are reserved in this way. A qualified binding introduces only its root into unqualified lookup. For example, registering `app.settings.@sortMode` leaves both `settings` and `sortMode` available as script names.
 
-Resolve the full qualified name against the host bindings during validation. An unknown root or member is a validation error, including in unreachable code. A root alone has no value, so `var w = window` is invalid when `window` is a registered root. Host-qualified names designate functions and cannot be assignment targets.
+Resolve the full qualified name against the host bindings during validation. An unregistered qualified name, or the use of function syntax for a property or property syntax for a function, is a validation error, including in unreachable code. Only properties can be assigned through a host-qualified name.
+
+A namespace path alone supplies no value. A qualified binding may have the same sequence of identifiers as a namespace path for other bindings. Resolving a longer name never evaluates a binding at a shorter prefix. For example, if the host registers both `app.@settings` and `app.settings.@sortMode`, reading `app.settings.@sortMode` invokes only the `sortMode` getter.
 
 Only a variable declared directly in the outermost script block is a **global variable**. A function must use `global.name` to read or write it. A function may therefore have a local or parameter with the same name. At script level, an in-scope global can also be accessed by its unqualified name. The qualified form is valid both inside and outside functions.
 
@@ -136,6 +142,18 @@ end
 
 A function may refer to a global declared later in the script. An undeclared global name is a validation error. Accessing a declared global before its declaration has executed is a runtime error. Script variables have no language-defined persistence between executions. The host may provide persistent state.
 
+### Host properties
+
+The host registers a getter, a setter or both for each property. Validate the required accessors before execution, including in unreachable code. A read requires a getter, a simple assignment requires a setter, and a compound assignment requires both. Validation never invokes an accessor.
+
+Evaluating a property read invokes its getter once and produces the returned SimpScript value, preserving its associated type and null status. A skipped expression, such as the unselected arm of a `when`, performs no read. A simple assignment evaluates the right-hand expression once and passes its value to the setter once, without reading the property first. The host defines which values the setter accepts and what the getter returns. The interpreter tracks no established type for a property. If an accessor reports failure, execution stops with a runtime error.
+
+```text
+var original = window.@zoom
+window.@zoom = 1
+window.@zoom *= 1.25
+```
+
 ## 4. Expressions and operators
 
 | Operation | Syntax | Evaluation |
@@ -148,9 +166,9 @@ A function may refer to a global declared later in the script. An undeclared glo
 | Null coalescing | `??` | Evaluate a fallback only for a null left operand. Apply assignment compatibility to that replacement. |
 | Grouping | `(expression)` | Evaluate the enclosed expression as a unit. |
 
-At statement level, `target = expression` assigns to a variable, including a qualified global. In an expression, `=` always tests equality. Thus `if a = b` tests equality and `same = a = b` stores the result of that test. Assignments cannot be used as expressions.
+At statement level, `target = expression` writes to a script variable (including a qualified global) or a host property. In an expression, `=` always tests equality. Thus `if a = b` tests equality and `same = a = b` stores the result of that test. Assignments cannot be used as expressions.
 
-`target += expression` and `target -= expression` first read and save the target variable’s value, then evaluate the right-hand expression. Apply the corresponding binary operator with the saved value as its left operand and the expression’s result as its right operand. Assign the result back to the target using ordinary assignment rules. String concatenation is supported by `+=`. Both forms are statements.
+Compound assignment supports `+=`, `-=`, `*=`, `/=` and `%=`. Read and save the target value once, then evaluate the right-hand expression once. Apply the corresponding binary operator to the saved value and the right-hand result, in that order, using its ordinary operand and result rules. Write the result back once, using variable assignment compatibility (§2) or the property setter (§3). If any step fails, skip the remaining steps. For example, `window.@zoom *= factor()` calls the getter before `factor()`, and the setter receives the product even if `factor()` changed the zoom in the meantime. If `n` holds a non-null number, `n /= 0` and `n %= 0` each store a number-typed null. Only `+=` also supports string concatenation.
 
 ### Precedence and evaluation order
 
@@ -346,7 +364,7 @@ Suppose `getCallback()` returns a function with one parameter. In `getCallback()
 
 The default maximum is **256 active script-function calls per execution**. The host may configure a different limit. Top-level execution starts at depth 0. Each entry into a script function increases the depth by one, and leaving that call restores the previous depth. Calls through function references, self-recursion and mutual recursion follow the same rule.
 
-Host functions add no script frame. If a host function calls back into a script function before returning, the callback counts as one additional call at the current depth.
+Host functions and property accessors add no script frame. If either calls back into a script function before returning, the callback counts as one additional call at the current depth.
 
 If entering a script function would exceed the configured limit, raise a runtime error before executing its body. With the default limit, depth 256 is valid and an attempt to enter depth 257 fails. Including the configured limit in the diagnostic is recommended.
 
@@ -390,7 +408,7 @@ At execution time, enforce value compatibility, operand and condition requiremen
 
 ## 8. Normative grammar
 
-The grammar consumes the tokens defined in §1 after comment removal and line continuation. `NL` ends each nonempty logical line, including the final one at end of file. `EOF` ends the token stream. `IDENT` excludes reserved words. `NUMBER` and `STRING` are literal tokens. Quoted text denotes a terminal, juxtaposition denotes sequence, `|` denotes alternatives, brackets mark an optional part, braces mark repetition, and parentheses group grammar elements.
+The grammar consumes the tokens defined in §1 after comment removal and line continuation. `NL` ends each nonempty logical line, including the final one at end of file. `EOF` ends the token stream. `IDENT` excludes reserved words. `PROPERTY_IDENT` denotes the property identifier token defined in §1. `NUMBER` and `STRING` are literal tokens. Quoted text denotes a terminal, juxtaposition denotes sequence, `|` denotes alternatives, brackets mark an optional part, braces mark repetition, and parentheses group grammar elements.
 
 ### Statements
 
@@ -398,10 +416,13 @@ The grammar consumes the tokens defined in §1 after comment removal and line co
 script       = block EOF ;
 block        = { statement NL } ;
 statement    = "var" IDENT [ "=" expression ]
-             | variableName ( "=" | "+=" | "-=" ) expression
+             | assignmentTarget assignmentOp expression
              | postfix
              | "return" [ expression ] | "break" | "continue"
              | conditional | loop | functionDecl ;
+
+assignmentTarget = variableName | hostProperty ;
+assignmentOp = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
 
 conditional  = "if" expression NL block
                { "else" "if" expression NL block }
@@ -434,9 +455,11 @@ postfix      = primary { "(" [ arguments ] ")" } ;
 arguments    = argument { "," argument } ;
 argument     = [ IDENT ":" ] expression ;
 primary      = NUMBER | STRING | "true" | "false" | "null"
-             | variableName | hostQualifiedName | "(" expression ")" ;
+             | variableName | hostFunctionName | hostProperty | "(" expression ")" ;
 variableName = IDENT | "global" "." IDENT ;
-hostQualifiedName = IDENT "." IDENT ;
+hostNamespace = IDENT { "." IDENT } ;
+hostFunctionName = hostNamespace "." IDENT ;
+hostProperty = hostNamespace "." PROPERTY_IDENT ;
 ```
 
 A comparison takes a `sum` on either side. Thus `if a = not b` is invalid, while `if a = (not b)` is valid. A `when` can begin a full expression, as in `return when ready then 2 else 3`. To use it as an arithmetic operand, write `1 + (when ready then 2 else 3)`. The condition and value in each arm and the final fallback use `disjunction` so that directly nested `when` expressions require grouping (§4).
