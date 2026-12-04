@@ -371,11 +371,15 @@ Reaching the end of the body or executing `continue` requests the next item. On 
 
 Named functions may be declared in any statement block, including another function, a conditional branch or a loop body. A function name is visible throughout its declaring block, including before the declaration. A nested function may call itself and lexically visible sibling or enclosing functions. Forward calls and mutual recursion are valid.
 
-A nested function cannot capture variables or parameters from an enclosing function or block. It may use its own parameters and locals, visible function declarations and explicitly qualified globals. A reference to it may escape the declaring block and remain callable.
+A nested function cannot capture variables or parameters from an enclosing function or block. It may use its own parameters and locals, visible function declarations and explicitly qualified globals. A reference to it may escape the declaring block and remain callable within the same script execution.
 
 ### Function references and invocation
 
-A function name used as a value produces a reference to its script declaration or host binding. For example, if the host exposes `window.setSortMode`, both `window.setSortMode(2)` and a call through the reference stored by `var changeSort = window.setSortMode` invoke the same binding. The latter call is written `changeSort(2)`. The host determines the application context in which its binding operates. Function reference is a single associated type, independent of arity or return behavior. References may be stored, passed, returned and compared. Two non-null references compare equal exactly when they identify the same script declaration or the same host binding. A script declaration retains its identity across executions of its block. All function declarations are named.
+A function name used as a value produces a reference to its script declaration or host binding. For example, if the host exposes `window.setSortMode`, both `window.setSortMode(2)` and a call through the reference stored by `var changeSort = window.setSortMode` invoke the same binding. The latter call is written `changeSort(2)`. The host determines the application context in which its binding operates. Function reference is a single associated type, independent of arity or return behavior. All function declarations are named.
+
+Every function reference belongs to the script execution that created it, whether it identifies a script declaration or a host binding. Copying, passing, storing or returning a reference preserves its originating execution. A host may retain a reference after that execution ends, including in a persistent collection. Retaining the reference does not keep the execution alive.
+
+Two non-null function references compare equal exactly when they originate in the same execution and identify the same script declaration or the same host binding. Repeated entries into a declaring block during one script execution preserve the declaration’s identity.
 
 ```text
 function getComparer(greaterThan)
@@ -399,7 +403,7 @@ var second = getComparer(false)(3, 2)  # false
 
 All calls use `expression(arguments)`. The target expression may be a function name, a variable or parameter, or another expression such as a preceding call. Execute a call in this order:
 
-1. Evaluate the target expression exactly once and retain its value. A null or a value of any type other than function reference raises a runtime error.
+1. Evaluate the target expression exactly once and retain its value. Require a non-null function reference whose originating execution is the current script execution. If this check fails, raise a runtime error before evaluating any argument or invoking the target.
 2. Check the argument count and every supplied label against the resolved function's declaration. If the context requires a value, the function must be value-returning. A failed runtime check raises an error before any argument expression runs or the target is invoked.
 3. Evaluate the argument expressions from left to right.
 4. Invoke the resolved function with the resulting values. For a script function, enforce the call-depth limit before entering its body.
@@ -410,7 +414,7 @@ Suppose `getCallback()` returns a function with one parameter. In `getCallback()
 
 The default maximum is **256 active script-function calls per execution**. The host may configure a different limit. Top-level execution starts at depth 0. Each entry into a script function increases the depth by one, and leaving that call restores the previous depth. Calls through function references, self-recursion and mutual recursion follow the same rule.
 
-Host functions, accessors and enumeration operations add no script frame. If any calls back into a script function before returning, the callback counts as one additional call at the current depth.
+An implementation may treat script function references as opaque values when host code receives or returns them. Providing an API for host code to invoke a script function is optional. Host functions, accessors and enumeration operations add no script frame. If any calls back into a script function before returning, the callback counts as one additional call at the current depth.
 
 If entering a script function would exceed the configured limit, raise a runtime error before executing its body. With the default limit, depth 256 is valid and an attempt to enter depth 257 fails. Including the configured limit in the diagnostic is recommended.
 
