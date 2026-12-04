@@ -32,9 +32,9 @@ Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Names are case-sensitive across vari
 
 ```text
 and       break     continue  else      end       false
-for       function  global    if        not       null
-or        return    step      then      true      var
-when      while
+for       foreach   function  global    if        in
+not       null      or        return    step      then
+true      var       when      while
 ```
 
 `IF`, `ifReady`, `number`, `string` and `boolean` are ordinary identifiers. The boolean literals are `true` and `false`. The literal `null` denotes an untyped null.
@@ -74,7 +74,7 @@ An unknown escape or a missing closing quote before a physical newline or end of
 
 ## 2. Values, null and assignment compatibility
 
-A value has a null status and may have an **associated type**. The associated types are number, string, boolean and function reference. A non-null value always has an associated type. A null value can carry any of those types or be untyped. Void describes a function's lack of a result and is never a value.
+A value has a null status and may have an **associated type**. The associated types are number, string, boolean, function reference and collection reference. A non-null value always has an associated type. A null value can carry any of those types or be untyped. Void describes a function's lack of a result and is never a value.
 
 A string is a sequence of Unicode scalar values.
 
@@ -98,6 +98,12 @@ a = 4             # b is still null
 b = "four"        # Runtime error
 ```
 
+### Collection references
+
+The host creates collections and supplies references to them as values. Scripts can copy, pass and return these references. Copying a reference preserves the collection’s identity and shares its contents. All collections have the same associated type regardless of their keys, elements or supported operations. Distinct collections may share a description and still compare unequal. A variable established as a collection reference may hold collections with different descriptions under the ordinary assignment and typed-null rules. The core language provides no collection literal or constructor.
+
+The host defines whether a collection is a snapshot or a live view and what happens when the underlying data changes. A retained reference must remain safe to copy, compare and release. If the host invalidates its contents, subsequent attempts to access them raise a runtime error.
+
 ### Numbers
 
 Numbers use IEEE 754 binary64. Each numeric arithmetic operator rounds its own result to binary64 using round-to-nearest, ties-to-even. Subnormal values and signed zero are preserved. Positive and negative zero compare equal.
@@ -116,7 +122,7 @@ In `a * b + c`, round and normalize the product before evaluating the addition. 
 
 ## 3. Declarations, blocks and global variables
 
-`var name` declares exactly one variable. Its initializer is optional. Omitting it has the same effect as initializing with the literal `null`. A declaration takes no type annotation. Parameters and counted-loop variables are declared by their respective constructs.
+`var name` declares exactly one variable. Its initializer is optional. Omitting it has the same effect as initializing with the literal `null`. A declaration takes no type annotation. Parameters and loop variables are declared by their respective constructs.
 
 A variable enters scope after its declaration's initializer. An ordinary variable reference before the declaration, including a reference in its own initializer, is invalid. Reading or assigning an undeclared name is a validation error, including in an unreachable branch.
 
@@ -144,7 +150,7 @@ A function may refer to a global declared later in the script. An undeclared glo
 
 ### Host properties
 
-The host registers a getter, a setter or both for each property. Validate the required accessors before execution, including in unreachable code. A read requires a getter, a simple assignment requires a setter, and a compound assignment requires both. Validation never invokes an accessor.
+The host registers a getter, a setter or both for each property. For a directly named host property, validate the required accessors before execution, including in unreachable code. A read requires a getter, a simple assignment requires a setter, and a compound assignment requires both. Validation never invokes an accessor.
 
 Evaluating a property read invokes its getter once and produces the returned SimpScript value, preserving its associated type and null status. A skipped expression, such as the unselected arm of a `when`, performs no read. A simple assignment evaluates the right-hand expression once and passes its value to the setter once, without reading the property first. The host defines which values the setter accepts and what the getter returns. The interpreter tracks no established type for a property. If an accessor reports failure, execution stops with a runtime error.
 
@@ -153,6 +159,18 @@ var original = window.@zoom
 window.@zoom = 1
 window.@zoom *= 1.25
 ```
+
+### Collection operations
+
+For each kind of collection it supplies, the host registers a description of the supported operations: an optional indexed getter, an optional indexed setter, named properties with getters or setters or both, and optional enumeration. These capabilities are independent. Property names use the ordinary property identifier rules. Names such as `@count` and `@keys` have host-defined meanings. Collections have no language-defined methods.
+
+Each registered description has a distinct identity. Its declared capabilities are fixed from validation through the end of execution, and each collection retains its description and declared capabilities throughout its lifetime. An operation may still fail at runtime because of application state. For example, if evaluating the right-hand side of a compound assignment locks the settings, the registered setter may report a runtime error when invoked.
+
+A host binding that promises a particular collection description declares it with its result. The same declaration may be made for a collection property or indexed getter returning another collection. A result with a declared description must be a collection-typed null or a reference to a collection with the exact registered description. Returning a collection with a separately registered description violates this requirement even if both descriptions declare identical operations. A violation raises a runtime error when the result is produced.
+
+When the receiver is a directly named host property or directly called host function with a declared collection description, validate the requested operation against that description before execution, including in unreachable code. Carry a declared result description through successive property reads and index operations. Grouping parentheses preserve this information. Missing properties, accessors or enumeration support are validation errors in these cases. Validation never invokes host code to discover a collection’s capabilities.
+
+In all other cases the receiver has no statically declared description. Check the operation against the actual collection at runtime when the expression executes. This includes receivers obtained from variables (including globals), parameters, indirect calls and script-function results. Do not infer a variable’s description from its assignments. For example, if the description of `app.@recentFiles` has no `@total`, then `app.@recentFiles.@total` fails validation. After `var files = app.@recentFiles`, `files.@total` raises an error only if evaluated.
 
 ## 4. Expressions and operators
 
@@ -166,9 +184,23 @@ window.@zoom *= 1.25
 | Null coalescing | `??` | Evaluate a fallback only for a null left operand. Apply assignment compatibility to that replacement. |
 | Grouping | `(expression)` | Evaluate the enclosed expression as a unit. |
 
-At statement level, `target = expression` writes to a script variable (including a qualified global) or a host property. In an expression, `=` always tests equality. Thus `if a = b` tests equality and `same = a = b` stores the result of that test. Assignments cannot be used as expressions.
+At statement level, `target = expression` writes to a script variable (including a qualified global), a host property, a collection property or an indexed entry. In an expression, `=` always tests equality. Thus `if a = b` tests equality and `same = a = b` stores the result of that test. Assignments cannot be used as expressions.
 
-Compound assignment supports `+=`, `-=`, `*=`, `/=` and `%=`. Read and save the target value once, then evaluate the right-hand expression once. Apply the corresponding binary operator to the saved value and the right-hand result, in that order, using its ordinary operand and result rules. Write the result back once, using variable assignment compatibility (§2) or the property setter (§3). If any step fails, skip the remaining steps. For example, `window.@zoom *= factor()` calls the getter before `factor()`, and the setter receives the product even if `factor()` changed the zoom in the meantime. If `n` holds a non-null number, `n /= 0` and `n %= 0` each store a number-typed null. Only `+=` also supports string concatenation.
+Compound assignment supports `+=`, `-=`, `*=`, `/=` and `%=`. Read and save the target value once, then evaluate the right-hand expression once. Apply the corresponding binary operator to the saved value and the right-hand result, in that order, using its ordinary operand and result rules. Write the result back once, using variable assignment compatibility (§2) or the target’s property or indexed setter. If any step fails, skip the remaining steps. For example, `window.@zoom *= factor()` calls the getter before `factor()`, and the setter receives the product even if `factor()` changed the zoom in the meantime. If `n` holds a non-null number, `n /= 0` and `n %= 0` each store a number-typed null. Only `+=` also supports string concatenation.
+
+### Indexing and collection properties
+
+In `receiver[key]` and `receiver.@name`, evaluate the receiver exactly once. Require a non-null collection supporting the requested operation before evaluating a key or right-hand expression. A failed runtime check stops evaluation immediately. For indexed access, evaluate the key once and pass its SimpScript value, including associated type and null status, without conversion. The host defines accepted keys and values, index bases, key comparison, missing-key behavior and whether writing a new key inserts an entry. An accessor failure raises a runtime error and skips all later steps.
+
+| Operation | Required accessors | Order after checking the receiver |
+| --- | --- | --- |
+| Read | Getter | Evaluate the key if indexed, then call the getter once and return its value. |
+| Simple assignment | Setter | Evaluate the key if indexed, then the right-hand side, then call the setter once. |
+| Compound assignment | Getter and setter | Evaluate the key if indexed, read once, evaluate the right-hand side, apply the binary operator, then write once using the saved receiver and key. |
+
+For example, `app.@settings["sortmode"] = 0` reads the host property and invokes the collection’s indexed setter. A getter-only host property can supply this collection. In `app.@recentFiles.@count`, the first getter supplies the collection and the second reads its count. By contrast, `app.recentFiles.@count` resolves a single qualified host binding under §3. For a registered namespace root, consume the entire sequence of dot-separated identifiers, ending at the first property identifier if present, and resolve that complete name under §3. Subsequent postfix operations act on the resulting value. A script variable such as `files` in `files.@count` supplies the receiver directly.
+
+Calls, indexing and collection property access may be chained in source order. For example, `window.@metadata["EXIF"]["Artist"]` performs two lookups, and `callbacks["open"]()` calls the function reference returned by the lookup.
 
 ### Precedence and evaluation order
 
@@ -176,7 +208,7 @@ The table lists expression forms from strongest to weakest binding. Parentheses 
 
 | Expression form | Grouping at the same precedence |
 | --- | --- |
-| Function call `f(...)` | Left to right |
+| Call `f(...)`, index `c[k]`, collection property `c.@name` | Left to right |
 | Unary `-` | Right to left |
 | `*`, `/`, `%` | Left to right |
 | Binary `+`, `-` | Left to right |
@@ -214,7 +246,7 @@ For a nonzero divisor, the result is the mathematical value `x − n × y`, wher
 
 First check compatibility. If both operands have associated types and those types differ, comparison is a runtime error. An untyped null is compatible with every value for this check.
 
-For compatible operands, two nulls compare equal. Exactly one null compares unequal. Two non-null values compare by numeric, string or boolean value, or by function reference identity (§6). The inequality operator inverts a successful equality result and uses the same compatibility check.
+For compatible operands, two nulls compare equal. Exactly one null compares unequal. Two non-null values compare by numeric, string or boolean value, by function reference identity (§6), or by collection identity (§2). The inequality operator inverts a successful equality result and uses the same compatibility check.
 
 Two non-null strings compare equal if they contain the same sequence of Unicode scalar values. Comparison is case-sensitive and independent of locale, with no Unicode normalization. For example, a string containing U+00E9 compares unequal to one containing U+0065 followed by U+0301, even though both can display as é.
 
@@ -317,6 +349,20 @@ The body may assign to the loop variable under the ordinary assignment rules. Fo
 
 Both statements target the innermost enclosing loop in the same function or script body. A loop outside the current function cannot be targeted. Either statement without an eligible loop is invalid.
 
+### Collection iteration
+
+```text
+foreach path in app.@recentFiles
+    window.showStatus(path)
+end
+```
+
+Evaluate the expression after `in` once, outside the loop variable’s scope. Require a non-null collection supporting enumeration (§3) and obtain an enumerator for this loop. Each entry into a loop requests its own enumeration. If nested loops enumerate the same collection, advancing or releasing the inner enumerator leaves the outer cursor in place. A host that cannot support simultaneous enumerations may report a runtime error when the inner loop requests its enumerator. Request one item at a time, including for lazy sequences. Each request either yields a SimpScript value (possibly null), reports the end of the sequence, or raises a runtime error. Only a yielded value starts an iteration. Enumeration uses the host’s enumerator independently of indexing or any count property.
+
+Each iteration implicitly declares a fresh loop variable scoped to the body, subject to ordinary name-conflict rules. Initialize it from the yielded value using §2. Reassigning it changes only that iteration’s variable. Successive items may have different associated types.
+
+Reaching the end of the body or executing `continue` requests the next item. On exhaustion, `break`, `return` or error, release this loop’s enumerator without requesting another item. The host defines the order and values yielded (including whether a dictionary yields keys or values) and how changes to the collection affect an active enumeration.
+
 ## 6. Functions
 
 ### Declaration and visibility
@@ -364,7 +410,7 @@ Suppose `getCallback()` returns a function with one parameter. In `getCallback()
 
 The default maximum is **256 active script-function calls per execution**. The host may configure a different limit. Top-level execution starts at depth 0. Each entry into a script function increases the depth by one, and leaving that call restores the previous depth. Calls through function references, self-recursion and mutual recursion follow the same rule.
 
-Host functions and property accessors add no script frame. If either calls back into a script function before returning, the callback counts as one additional call at the current depth.
+Host functions, accessors and enumeration operations add no script frame. If any calls back into a script function before returning, the callback counts as one additional call at the current depth.
 
 If entering a script function would exceed the configured limit, raise a runtime error before executing its body. With the default limit, depth 256 is valid and an attempt to enter depth 257 fails. Including the configured limit in the diagnostic is recommended.
 
@@ -404,7 +450,7 @@ A function can return values of different associated types on different invocati
 
 Validate lexical structure, block structure and name resolution before executing the script. This detects violations such as undeclared names, conflicting declarations, mixed bare and value-returning returns, or a misplaced loop control statement even in code that will never execute. When a call names a script function or host function, validate its argument count, argument labels and use in an expression against the script declaration or host binding before execution. When the target is determined at runtime, perform those checks after resolving it and before evaluating any argument.
 
-At execution time, enforce value compatibility, operand and condition requirements, initialization of globals and the call-depth limit. A value-returning function that falls through its closing `end` fails on that invocation. Lazy operators and conditional expressions skip evaluation of unselected expressions. Their syntax and names still undergo ordinary validation.
+Apply the collection validation and runtime checks in §§3–5 to named properties, indexing and enumeration. At execution time, enforce value compatibility, operand and condition requirements, initialization of globals and the call-depth limit. A value-returning function that falls through its closing `end` fails on that invocation. Lazy operators and conditional expressions skip evaluation of unselected expressions. Their syntax and names still undergo ordinary validation.
 
 ## 8. Normative grammar
 
@@ -421,7 +467,7 @@ statement    = "var" IDENT [ "=" expression ]
              | "return" [ expression ] | "break" | "continue"
              | conditional | loop | functionDecl ;
 
-assignmentTarget = variableName | hostProperty ;
+assignmentTarget = variableName | hostProperty | primary { suffix } collectionAccess ;
 assignmentOp = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
 
 conditional  = "if" expression NL block
@@ -429,12 +475,13 @@ conditional  = "if" expression NL block
                [ "else" NL block ] "end" ;
 loop         = "while" expression NL block "end"
              | "for" IDENT "=" expression "while" expression
-               [ "step" expression ] NL block "end" ;
+               [ "step" expression ] NL block "end"
+             | "foreach" IDENT "in" expression NL block "end" ;
 functionDecl = "function" IDENT "(" [ parameters ] ")" NL block "end" ;
 parameters   = IDENT { "," IDENT } ;
 ```
 
-The `postfix` statement alternative is valid only for a standalone call under §5, ignoring grouping parentheses around the whole expression. The assignment alternative consumes the first assignment operator as part of the statement. For example, `a = not b` assigns the result of `not b` to `a`. The scope, control-flow and call validation rules in §§3–7 also apply.
+The `postfix` statement alternative is valid only for a standalone call under §5, ignoring grouping parentheses around the whole expression. Grouping is permitted within the receiver expression. Parentheses enclosing the entire assignment target are invalid. For example, `(files)[0] = value` is valid for a writable index, while `(files[0]) = value` is invalid. The assignment alternative consumes the first assignment operator as part of the statement. For example, `a = not b` assigns the result of `not b` to `a`. The scope, control-flow and call validation rules in §§3–7 also apply.
 
 ### Expressions
 
@@ -451,7 +498,9 @@ comparison   = sum [ ( "=" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum          = product { ( "+" | "-" ) product } ;
 product      = unary { ( "*" | "/" | "%" ) unary } ;
 unary        = "-" unary | postfix ;
-postfix      = primary { "(" [ arguments ] ")" } ;
+postfix      = primary { suffix } ;
+suffix       = "(" [ arguments ] ")" | collectionAccess ;
+collectionAccess = "[" expression "]" | "." PROPERTY_IDENT ;
 arguments    = argument { "," argument } ;
 argument     = [ IDENT ":" ] expression ;
 primary      = NUMBER | STRING | "true" | "false" | "null"
@@ -461,6 +510,8 @@ hostNamespace = IDENT { "." IDENT } ;
 hostFunctionName = hostNamespace "." IDENT ;
 hostProperty = hostNamespace "." PROPERTY_IDENT ;
 ```
+
+For a name beginning with a registered host namespace root, apply the qualified-name resolution rule in §4 before interpreting subsequent suffixes.
 
 A comparison takes a `sum` on either side. Thus `if a = not b` is invalid, while `if a = (not b)` is valid. A `when` can begin a full expression, as in `return when ready then 2 else 3`. To use it as an arithmetic operand, write `1 + (when ready then 2 else 3)`. The condition and value in each arm and the final fallback use `disjunction` so that directly nested `when` expressions require grouping (§4).
 
